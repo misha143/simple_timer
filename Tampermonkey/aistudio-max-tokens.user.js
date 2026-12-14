@@ -4,8 +4,8 @@
 // @version      1.1.0
 // @description  Автоматически ставит максимальное значение в поле "Maximum output tokens" на aistudio.google.com
 // @match        https://aistudio.google.com/*
-// @downloadURL  https://gitlab.com/ТВОЙ_НИК/my-userscripts/-/raw/main/aistudio-max-tokens.user.js
-// @updateURL    https://gitlab.com/ТВОЙ_НИК/my-userscripts/-/raw/main/aistudio-max-tokens.user.js
+// @downloadURL  https://raw.githubusercontent.com/misha143/simple_timer/refs/heads/main/Tampermonkey/aistudio-max-tokens.user.js
+// @updateURL    https://raw.githubusercontent.com/misha143/simple_timer/refs/heads/main/Tampermonkey/aistudio-max-tokens.user.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
