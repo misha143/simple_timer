@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Studio — Max Output Tokens
 // @namespace    https://gitlab.com/ТВОЙ_НИК/my-userscripts
-// @version      1.1.0
+// @version      1.6.0
 // @description  Автоматически ставит максимальное значение в поле "Maximum output tokens" на aistudio.google.com
 // @match        https://aistudio.google.com/*
 // @downloadURL  https://raw.githubusercontent.com/misha143/simple_timer/refs/heads/main/Tampermonkey/aistudio-max-tokens.user.js
