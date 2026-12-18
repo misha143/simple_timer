@@ -1,5 +1,3 @@
-// @ version НЕ НАДО ОБНОВЛЯТЬ 3.1.0 оставь
-
 // ==UserScript==
 // @name         AI Studio — Max Tokens & Auto Replace & Beget Uploader
 // @namespace    https://gitlab.com/ТВОЙ_НИК/my-userscripts
