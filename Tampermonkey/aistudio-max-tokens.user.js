@@ -1,8 +1,10 @@
+// @ version НЕ НАДО ОБНОВЛЯТЬ 3.1.0 оставь
+
 // ==UserScript==
 // @name         AI Studio — Max Tokens & Auto Replace & Beget Uploader
 // @namespace    https://gitlab.com/ТВОЙ_НИК/my-userscripts
 // @version      3.1.0
-// @description  Автоматически ставит Max Output Tokens, надежно добавляет кнопки справа от Copy со статусами 🟩/🟥
+// @description  Автоматически ставит Max Tokens, надежно добавляет кнопки справа от Copy со статусами 🟩/🟥
 // @match        https://aistudio.google.com/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
@@ -16,9 +18,30 @@
     'use strict';
 
     const MAX_VALUE = 1048576;
-    const INTERVAL_MS = 2500;
     const API_REPLACE_URL = 'http://127.0.0.1:8000/apply-replace';
     const API_UPLOAD_URL  = 'http://127.0.0.1:8000/upload-beget';
+
+    // Буфер для надежного перехвата текста ответа
+    let capturedResponseText = '';
+
+    // Перехватываем запись в буфер напрямую из страницы
+    try {
+        const win = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
+        if (win.navigator && win.navigator.clipboard) {
+            const origWrite = win.navigator.clipboard.writeText.bind(win.navigator.clipboard);
+            win.navigator.clipboard.writeText = async function(text) {
+                capturedResponseText = text;
+                return origWrite(text);
+            };
+        }
+    } catch (_) {}
+
+    document.addEventListener('copy', (e) => {
+        try {
+            const txt = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+            if (txt) capturedResponseText = txt;
+        } catch (_) {}
+    }, true);
 
     /* =========================================================
      *  1. АВТО-УСТАНОВКА MAXIMUM OUTPUT TOKENS
@@ -45,12 +68,12 @@
     }
 
     /* =========================================================
-     *  2. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+     *  2. СОЗДАНИЕ КНОПОК
      * ========================================================= */
-    function createBtn(iconName, titleText) {
+    function createActionButton(className, iconName, titleText) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'mat-mdc-tooltip-trigger ms-button-borderless ms-button-icon ng-star-inserted';
+        btn.className = `mat-mdc-tooltip-trigger ms-button-borderless ms-button-icon ng-star-inserted ${className}`;
         btn.title = titleText;
         btn.style.cursor = 'pointer';
         btn.style.display = 'inline-flex';
@@ -75,32 +98,26 @@
         const actionStrips = document.querySelectorAll('.turn-action-strip');
 
         actionStrips.forEach(strip => {
-            // Находим живую кнопку копирования в текущей полосе
             const copyBtn = strip.querySelector('.copy-turn-button') ||
                             strip.querySelector('button[aria-label="Copy"]');
 
             if (!copyBtn) return;
 
-            let group = strip.querySelector('.my-custom-actions-group');
+            let replaceBtn = strip.querySelector('.my-replace-btn');
+            let uploadBtn  = strip.querySelector('.my-upload-btn');
 
-            // Если группа уже существует, но Angular сдвинул её влево — переносим обратно СПРАВА от Copy
-            if (group) {
-                if (copyBtn.nextElementSibling !== group) {
-                    copyBtn.insertAdjacentElement('afterend', group);
+            // Если кнопки уже есть, но сместились — переставляем их строго ЗА copyBtn
+            if (replaceBtn && uploadBtn) {
+                if (copyBtn.nextElementSibling !== replaceBtn) {
+                    copyBtn.insertAdjacentElement('afterend', uploadBtn);
+                    copyBtn.insertAdjacentElement('afterend', replaceBtn);
                 }
                 return;
             }
 
-            // Создаем новую группу кнопок
-            group = document.createElement('div');
-            group.className = 'my-custom-actions-group';
-            group.style.display = 'inline-flex';
-            group.style.alignItems = 'center';
-            group.style.marginLeft = '4px';
-
-            // --- КНОПКА 1: ПРИМЕНИТЬ ЗАМЕНЫ ---
-            const rep = createBtn('send', 'Применить замены (search_replace.py)');
-            const replaceBtn = rep.btn;
+            // Создаем кнопку 1: Замена
+            const rep = createActionButton('my-replace-btn', 'send', 'Применить замены (search_replace.py)');
+            replaceBtn = rep.btn;
             const replaceSpan = rep.span;
 
             replaceBtn.addEventListener('click', async (e) => {
@@ -108,39 +125,47 @@
                 e.preventDefault();
                 if (replaceBtn.disabled) return;
 
-                // Находим актуальную живую кнопку Copy именно в этой панели
                 const currentStrip = replaceBtn.closest('.turn-action-strip');
                 const liveCopyBtn = currentStrip ? (currentStrip.querySelector('.copy-turn-button') || currentStrip.querySelector('button[aria-label="Copy"]')) : null;
 
                 if (!liveCopyBtn) {
-                    alert('Не удалось найти кнопку Copy!');
+                    alert('Кнопка Copy не найдена!');
                     return;
                 }
 
-                // Кликаем по живой кнопке Copy
+                // Кликаем по настоящей кнопке Copy
+                capturedResponseText = '';
                 liveCopyBtn.click();
 
-                // Ждем и проверяем, чтобы в буфер попал именно ответ с SEARCH
+                // Ожидаем перехват текста
                 let text = '';
-                for (let attempt = 0; attempt < 5; attempt++) {
-                    await new Promise(r => setTimeout(r, 150));
+                for (let i = 0; i < 6; i++) {
+                    await new Promise(r => setTimeout(r, 100));
+                    if (capturedResponseText && capturedResponseText.includes('<<<<<<< SEARCH')) {
+                        text = capturedResponseText;
+                        break;
+                    }
                     try {
-                        text = await navigator.clipboard.readText();
-                        if (text && text.includes('<<<<<<< SEARCH')) break;
+                        const cb = await navigator.clipboard.readText();
+                        if (cb && cb.includes('<<<<<<< SEARCH')) {
+                            text = cb;
+                            break;
+                        }
                     } catch (_) {}
                 }
 
                 if (!text || !text.includes('<<<<<<< SEARCH')) {
                     replaceSpan.textContent = '🟥';
-                    replaceBtn.title = 'В буфере нет блоков SEARCH/REPLACE!';
-                    alert('Не удалось скопировать блоки замен!\nУбедитесь, что в ответе модели есть <<<<<<< SEARCH.');
+                    replaceBtn.title = 'В ответе не найдены блоки <<<<<<< SEARCH!';
+                    alert('Не удалось скопировать блоки замен! Убедитесь, что в ответе есть <<<<<<< SEARCH.');
                     setTimeout(() => {
                         replaceSpan.textContent = 'send';
                         replaceBtn.title = 'Применить замены (search_replace.py)';
-                    }, 4000);
+                    }, 3500);
                     return;
                 }
 
+                // Визуальный индикатор работы
                 replaceBtn.disabled = true;
                 replaceSpan.className = '';
                 replaceSpan.textContent = '⏳';
@@ -181,14 +206,14 @@
                         replaceBtn.disabled = false;
                         replaceSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
                         replaceSpan.textContent = 'send';
-                        alert('Сервер 127.0.0.1:8000 недоступен! Запущен ли server.py?');
+                        alert('Сервер 127.0.0.1:8000 недоступен!');
                     }
                 });
             });
 
-            // --- КНОПКА 2: ЗАГРУЗКА НА BEGET ---
-            const upl = createBtn('cloud_upload', 'Залить index.php на Beget');
-            const uploadBtn = upl.btn;
+            // Создаем кнопку 2: Загрузка на Beget
+            const upl = createActionButton('my-upload-btn', 'cloud_upload', 'Залить index.php на Beget');
+            uploadBtn = upl.btn;
             const uploadSpan = upl.span;
 
             uploadBtn.addEventListener('click', (e) => {
@@ -241,25 +266,34 @@
                 });
             });
 
-            group.appendChild(replaceBtn);
-            group.appendChild(uploadBtn);
-
-            // Всегда вставляем строго СПРАВА от кнопки Copy
-            copyBtn.insertAdjacentElement('afterend', group);
+            // Вставляем строго СПРАВА от Copy
+            copyBtn.insertAdjacentElement('afterend', uploadBtn);
+            copyBtn.insertAdjacentElement('afterend', replaceBtn);
         });
     }
 
     /* =========================================================
-     *  4. ЗАПУСК И НАБЛЮДАТЕЛЬ
+     *  4. ЗАПУСК С ЗАЩИТОЙ ОТ ЗАВИСАНИЙ (DEBOUNCE)
      * ========================================================= */
-    function run() {
+    let timer = null;
+    function safeRun() {
         setMaxTokens();
         injectActionButtons();
     }
 
-    run();
-    setInterval(run, INTERVAL_MS);
+    function scheduleRun() {
+        if (timer) return;
+        timer = setTimeout(() => {
+            timer = null;
+            safeRun();
+        }, 300);
+    }
 
-    const observer = new MutationObserver(() => run());
+    // Первый запуск и интервал
+    safeRun();
+    setInterval(safeRun, 3000);
+
+    // Наблюдатель вызывает функцию плавно, без бесконечных петель
+    const observer = new MutationObserver(() => scheduleRun());
     observer.observe(document.body, { childList: true, subtree: true });
 })();
