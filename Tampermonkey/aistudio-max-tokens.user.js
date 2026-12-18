@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         AI Studio — Max Tokens & Auto Search/Replace
+// @name         AI Studio — Max Tokens & Auto Replace & Beget Uploader
 // @namespace    https://gitlab.com/ТВОЙ_НИК/my-userscripts
-// @version      2.1.0
-// @description  Автоматически ставит Max Output Tokens и добавляет кнопку отправки ответа в локальный search_replace.py со статусом 🟩/🟥
+// @version      3.0.0
+// @description  Автоматически ставит Max Output Tokens, добавляет кнопки поиска/замены и заливки на Beget со статусами 🟩/🟥
 // @match        https://aistudio.google.com/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
@@ -14,7 +14,8 @@
 
     const MAX_VALUE = 1048576;
     const INTERVAL_MS = 3000;
-    const LOCAL_SERVER_URL = 'http://127.0.0.1:8000/apply-replace';
+    const API_REPLACE_URL = 'http://127.0.0.1:8000/apply-replace';
+    const API_UPLOAD_URL  = 'http://127.0.0.1:8000/upload-beget';
 
     /* =========================================================
      *  1. АВТО-УСТАНОВКА MAXIMUM OUTPUT TOKENS
@@ -41,42 +42,57 @@
     }
 
     /* =========================================================
-     *  2. КНОПКА ОТПРАВКИ И ОТОБРАЖЕНИЯ СТАТУСА (🟩 / 🟥)
+     *  Вспомогательная функция создания кнопки интерфейса
      * ========================================================= */
-    function injectSendButtons() {
+    function createActionButton(iconName, defaultTitle) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mat-mdc-tooltip-trigger ms-button-borderless ms-button-icon ng-star-inserted';
+        btn.title = defaultTitle;
+        btn.style.cursor = 'pointer';
+        btn.style.display = 'inline-flex';
+        btn.style.alignItems = 'center';
+        btn.style.justifyContent = 'center';
+        btn.style.minWidth = '32px';
+        btn.style.marginLeft = '2px';
+
+        const span = document.createElement('span');
+        span.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+        span.textContent = iconName;
+        span.style.fontSize = '20px';
+        btn.appendChild(span);
+
+        return { btn, span };
+    }
+
+    /* =========================================================
+     *  2. ДОБАВЛЕНИЕ КНОПОК ДЕЙСТВИЙ
+     * ========================================================= */
+    function injectActionButtons() {
         const actionStrips = document.querySelectorAll('.turn-action-strip');
 
         actionStrips.forEach(strip => {
-            if (strip.querySelector('.my-search-replace-btn')) return;
+            if (strip.querySelector('.my-custom-actions-group')) return;
 
             const copyBtn = strip.querySelector('.copy-turn-button') ||
                             strip.querySelector('button[aria-label="Copy"]');
             if (!copyBtn) return;
 
-            const sendBtn = document.createElement('button');
-            sendBtn.type = 'button';
-            sendBtn.className = 'mat-mdc-tooltip-trigger ms-button-borderless ms-button-icon ng-star-inserted my-search-replace-btn';
-            sendBtn.setAttribute('aria-label', 'Применить замены локально');
-            sendBtn.title = 'Отправить в search_replace.py';
-            sendBtn.style.cursor = 'pointer';
-            sendBtn.style.display = 'inline-flex';
-            sendBtn.style.alignItems = 'center';
-            sendBtn.style.justifyContent = 'center';
-            sendBtn.style.minWidth = '32px';
+            const group = document.createElement('div');
+            group.className = 'my-custom-actions-group';
+            group.style.display = 'inline-flex';
+            group.style.alignItems = 'center';
 
-            const contentSpan = document.createElement('span');
-            contentSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
-            contentSpan.textContent = 'send';
-            contentSpan.style.fontSize = '20px';
-            sendBtn.appendChild(contentSpan);
+            // --- КНОПКА 1: ПРИМЕНИТЬ ЗАМЕНЫ (SEARCH & REPLACE) ---
+            const replaceObj = createActionButton('send', 'Применить замены (search_replace.py)');
+            const replaceBtn = replaceObj.btn;
+            const replaceSpan = replaceObj.span;
 
-            sendBtn.addEventListener('click', async (e) => {
+            replaceBtn.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
+                if (replaceBtn.disabled) return;
 
-                if (sendBtn.disabled) return;
-
-                // 1. Копируем ответ модели штатной кнопкой
                 copyBtn.click();
                 await new Promise(r => setTimeout(r, 120));
 
@@ -87,84 +103,127 @@
                         return;
                     }
 
-                    // Состояние: ожидание ответа
-                    sendBtn.disabled = true;
-                    contentSpan.className = '';
-                    contentSpan.textContent = '⏳';
-                    sendBtn.title = 'Выполняется замена...';
+                    replaceBtn.disabled = true;
+                    replaceSpan.className = '';
+                    replaceSpan.textContent = '⏳';
+                    replaceBtn.title = 'Применение замен...';
 
-                    // 2. Отправка на FastAPI сервер
                     GM_xmlhttpRequest({
                         method: "POST",
-                        url: LOCAL_SERVER_URL,
+                        url: API_REPLACE_URL,
                         headers: { "Content-Type": "application/json" },
                         data: JSON.stringify({ text: text }),
                         onload: function (response) {
-                            sendBtn.disabled = false;
-
+                            replaceBtn.disabled = false;
                             if (response.status === 200) {
                                 try {
                                     const data = JSON.parse(response.responseText);
-
                                     if (data.success) {
-                                        // ВСЕ БЛОКИ ПРИМЕНЕНЫ (🟩)
-                                        contentSpan.textContent = '🟩';
-                                        sendBtn.title = data.stdout || 'Все блоки успешно применены!';
-
-                                        setTimeout(() => {
-                                            contentSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
-                                            contentSpan.textContent = 'send';
-                                            sendBtn.title = 'Отправить в search_replace.py';
-                                        }, 3500);
+                                        replaceSpan.textContent = '🟩';
+                                        replaceBtn.title = data.stdout || 'Все блоки успешно применены!';
                                     } else {
-                                        // ЕСТЬ ОШИБКИ ИЛИ БЛОК НЕ НАЙДЕН (🟥)
-                                        contentSpan.textContent = '🟥';
-                                        sendBtn.title = data.stdout || 'Есть непримененные блоки! Проверьте _error_replace.txt';
-
-                                        setTimeout(() => {
-                                            contentSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
-                                            contentSpan.textContent = 'send';
-                                            sendBtn.title = 'Отправить в search_replace.py';
-                                        }, 5000);
+                                        replaceSpan.textContent = '🟥';
+                                        replaceBtn.title = data.stdout || 'Есть непримененные блоки! Проверьте _error_replace.txt';
                                     }
-                                } catch (parseErr) {
-                                    contentSpan.textContent = '🟥';
-                                    sendBtn.title = 'Ошибка разбора ответа сервера';
+                                } catch (_) {
+                                    replaceSpan.textContent = '🟥';
                                 }
                             } else {
-                                contentSpan.textContent = '🟥';
-                                sendBtn.title = 'Ошибка сервера: ' + response.statusText;
-                                alert('Ошибка сервера:\n' + response.responseText);
+                                replaceSpan.textContent = '🟥';
+                                replaceBtn.title = 'Ошибка: ' + response.statusText;
                             }
+
+                            setTimeout(() => {
+                                replaceSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+                                replaceSpan.textContent = 'send';
+                                replaceBtn.title = 'Применить замены (search_replace.py)';
+                            }, 4000);
                         },
                         onerror: function () {
-                            sendBtn.disabled = false;
-                            contentSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
-                            contentSpan.textContent = 'send';
-                            sendBtn.title = 'Отправить в search_replace.py';
-                            alert('Не удалось подключиться к серверу 127.0.0.1:8000.\nУбедитесь, что python server.py запущен!');
+                            replaceBtn.disabled = false;
+                            replaceSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+                            replaceSpan.textContent = 'send';
+                            alert('Сервер 127.0.0.1:8000 недоступен!');
                         }
                     });
 
                 } catch (err) {
-                    sendBtn.disabled = false;
-                    contentSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
-                    contentSpan.textContent = 'send';
+                    replaceBtn.disabled = false;
+                    replaceSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+                    replaceSpan.textContent = 'send';
                     alert('Ошибка чтения буфера: ' + err.message);
                 }
             });
 
-            // Вставляем кнопку сразу за Copy
-            copyBtn.insertAdjacentElement('afterend', sendBtn);
+            // --- КНОПКА 2: ЗАГРУЗИТЬ НА BEGET (BEGET_UPLOADER) ---
+            const uploadObj = createActionButton('cloud_upload', 'Залить index.php на Beget');
+            const uploadBtn = uploadObj.btn;
+            const uploadSpan = uploadObj.span;
+
+            uploadBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (uploadBtn.disabled) return;
+
+                uploadBtn.disabled = true;
+                uploadSpan.className = '';
+                uploadSpan.textContent = '⏳';
+                uploadBtn.title = 'Загрузка через Playwright на Beget...';
+
+                GM_xmlhttpRequest({
+                    method: "POST",
+                    url: API_UPLOAD_URL,
+                    headers: { "Content-Type": "application/json" },
+                    data: JSON.stringify({}),
+                    onload: function (response) {
+                        uploadBtn.disabled = false;
+                        if (response.status === 200) {
+                            try {
+                                const data = JSON.parse(response.responseText);
+                                if (data.success) {
+                                    uploadSpan.textContent = '🟩';
+                                    uploadBtn.title = data.stdout || 'Файл успешно загружен на Beget!';
+                                } else {
+                                    uploadSpan.textContent = '🟥';
+                                    uploadBtn.title = (data.stdout || '') + '\n' + (data.error || 'Ошибка загрузки');
+                                }
+                            } catch (_) {
+                                uploadSpan.textContent = '🟥';
+                            }
+                        } else {
+                            uploadSpan.textContent = '🟥';
+                            uploadBtn.title = 'Ошибка сервера: ' + response.statusText;
+                        }
+
+                        setTimeout(() => {
+                            uploadSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+                            uploadSpan.textContent = 'cloud_upload';
+                            uploadBtn.title = 'Залить index.php на Beget';
+                        }, 4000);
+                    },
+                    onerror: function () {
+                        uploadBtn.disabled = false;
+                        uploadSpan.className = 'material-symbols-outlined notranslate ms-button-icon-symbol';
+                        uploadSpan.textContent = 'cloud_upload';
+                        alert('Сервер 127.0.0.1:8000 недоступен!');
+                    }
+                });
+            });
+
+            group.appendChild(replaceBtn);
+            group.appendChild(uploadBtn);
+
+            // Вставляем группу кнопок сразу после Copy
+            copyBtn.insertAdjacentElement('afterend', group);
         });
     }
 
     /* =========================================================
-     *  3. ЦИКЛ ОБНОВЛЕНИЯ
+     *  3. ЦИКЛ НАБЛЮДАТЕЛЯ
      * ========================================================= */
     function run() {
         setMaxTokens();
-        injectSendButtons();
+        injectActionButtons();
     }
 
     run();
