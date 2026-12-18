@@ -3,7 +3,7 @@
 // ==UserScript==
 // @name         AI Studio — Max Tokens & Auto Replace & Beget Uploader
 // @namespace    https://gitlab.com/ТВОЙ_НИК/my-userscripts
-// @version      3.1.0
+// @version      3.2.0
 // @description  Автоматически ставит Max Tokens, надежно добавляет кнопки справа от Copy со статусами 🟩/🟥
 // @match        https://aistudio.google.com/*
 // @grant        GM_xmlhttpRequest
